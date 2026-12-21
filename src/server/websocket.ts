@@ -38,6 +38,17 @@ export interface WebSocketEvents {
     content: string;
     createdAt: string;
   };
+  "dispute:event": {
+    disputeId: string;
+    circleId: string;
+    eventId: string;
+    type: string;
+    actorId: string;
+    actorName: string;
+    description: string;
+    createdAt: string;
+    isAdminNote?: boolean;
+  };
 }
 
 /**
@@ -200,4 +211,17 @@ export function broadcastCircleStarted(circleId: string): void {
 
   io.to(`circle:${circleId}`).emit("circle:started", event);
   console.log(`[websocket] Broadcasted circle:started to circle:${circleId}`);
+}
+
+/**
+ * Broadcast a dispute timeline event to all members in a circle room
+ */
+export function broadcastDisputeEvent(
+  circleId: string,
+  event: WebSocketEvents["dispute:event"]
+): void {
+  if (!io) return;
+
+  io.to(`circle:${circleId}`).emit("dispute:event", event);
+  console.log(`[websocket] Broadcasted dispute:event to circle:${circleId}`);
 }

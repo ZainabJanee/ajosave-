@@ -5,7 +5,16 @@ import { useSession } from "next-auth/react";
 import { DeleteAccountButton } from "@/components/ui/DeleteAccountButton";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
+import { useTheme } from "@/components/ThemeProvider";
 import styles from "./page.module.css";
+
+type ThemePreference = "light" | "dark" | "system";
+
+const THEME_OPTIONS: { value: ThemePreference; label: string; description: string }[] = [
+  { value: "light", label: "Light", description: "Always use the light theme" },
+  { value: "dark", label: "Dark", description: "Always use the dark theme" },
+  { value: "system", label: "System", description: "Follow your device's appearance setting" },
+];
 
 interface SessionInfo {
   id: string;
@@ -39,6 +48,9 @@ export default function SettingsPage() {
   const [sessionMessage, setSessionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [revokingSession, setRevokingSession] = useState<string | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
+  const { theme, setTheme } = useTheme();
+  const [themePreference, setThemePreference] = useState<ThemePreference>("system");
+  const [themeSaving, setThemeSaving] = useState(false);
 
   useEffect(() => {
     if (session) {
@@ -46,6 +58,12 @@ export default function SettingsPage() {
       fetchPreferences();
     }
   }, [session]);
+
+  useEffect(() => {
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      setThemePreference(theme);
+    }
+  }, [theme]);
 
   const fetchPreferences = async () => {
     setPreferencesLoading(true);
@@ -190,6 +208,31 @@ export default function SettingsPage() {
     }
   };
 
+  const handleThemeChange = async (next: ThemePreference) => {
+    const previous = themePreference;
+    setThemePreference(next);
+    setTheme(next);
+    setThemeSaving(true);
+    try {
+      const res = await fetch("/api/v1/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ themePreference: next }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error ?? "Failed to update appearance preference");
+      }
+      toast(`Appearance set to ${next === "system" ? "System" : next === "dark" ? "Dark" : "Light"}`, "success");
+    } catch (error) {
+      setThemePreference(previous);
+      setTheme(previous);
+      toast(error instanceof Error ? error.message : "Failed to update appearance preference", "error");
+    } finally {
+      setThemeSaving(false);
+    }
+  };
+
   const handleToggleEmail = async (enabled: boolean) => {
     if (!reminderPreferences) return;
     const previousPreferences = reminderPreferences;
@@ -235,6 +278,49 @@ export default function SettingsPage() {
     <div className={styles.container}>
       <div className={styles.content}>
         <h1 className={styles.title}>Settings</h1>
+
+        <section className={styles.section}>
+          <h2 className={styles.sectionTitle}>Appearance</h2>
+          <p className={styles.settingDesc}>
+            Choose how the app looks. Your preference is saved to your account and applied on every device.
+          </p>
+          <div role="radiogroup" aria-label="Appearance" className={styles.settingItem}>
+            <div className={styles.settingInfo}>
+              <h3 className={styles.settingName}>Theme</h3>
+              <p className={styles.settingDesc}>
+                {THEME_OPTIONS.find((option) => option.value === themePreference)?.description}
+              </p>
+            </div>
+            <div className={styles.settingControl} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              {THEME_OPTIONS.map((option) => {
+                const selected = themePreference === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={option.label}
+                    onClick={() => handleThemeChange(option.value)}
+                    disabled={themeSaving}
+                    style={{
+                      padding: "0.5rem 0.875rem",
+                      borderRadius: "6px",
+                      border: selected ? "2px solid var(--color-primary, #3182ce)" : "1px solid var(--color-border, #cbd5e0)",
+                      background: selected ? "var(--color-primary, #3182ce)" : "transparent",
+                      color: selected ? "#fff" : "inherit",
+                      fontWeight: selected ? 600 : 400,
+                      cursor: themeSaving ? "not-allowed" : "pointer",
+                      opacity: themeSaving ? 0.7 : 1,
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
         <section className={styles.section}>
           <h2 className={styles.sectionTitle}>Notification Preferences</h2>

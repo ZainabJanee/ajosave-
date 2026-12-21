@@ -245,6 +245,54 @@ export async function getSmsDeliveryStats(): Promise<SmsDeliveryStats> {
   };
 }
 
+export interface PopularCircleSearchRow {
+  search_term: string;
+  search_count: number;
+  last_searched_at: Date;
+}
+
+/**
+ * Record a circle search term for analytics (best-effort; never throws).
+ * Empty or whitespace-only terms are ignored.
+ */
+export async function recordCircleSearch(term: string): Promise<void> {
+  const normalized = term.trim().toLowerCase();
+  if (!normalized) return;
+
+  try {
+    await query(
+      `INSERT INTO circle_search_analytics (search_term, search_count, last_searched_at)
+       VALUES ($1, 1, NOW())
+       ON CONFLICT (search_term) DO UPDATE
+       SET search_count = circle_search_analytics.search_count + 1,
+           last_searched_at = NOW()`,
+      [normalized]
+    );
+  } catch (err) {
+    logger.warn({ err, term: normalized }, "Failed to record circle search analytics");
+  }
+}
+
+/**
+ * Fetch the most popular circle search terms for reporting.
+ */
+export async function getPopularCircleSearches(limit = 10): Promise<PopularCircleSearchRow[]> {
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 10;
+  try {
+    const { rows } = await query<PopularCircleSearchRow>(
+      `SELECT search_term, search_count, last_searched_at
+       FROM circle_search_analytics
+       ORDER BY search_count DESC, last_searched_at DESC
+       LIMIT $1`,
+      [safeLimit]
+    );
+    return rows;
+  } catch (err) {
+    logger.warn({ err }, "Failed to fetch popular circle searches");
+    return [];
+  }
+}
+
 /**
  * Fetch per-circle analytics for admins.
  */

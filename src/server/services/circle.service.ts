@@ -5,6 +5,57 @@ import type { CreateCircleInput } from "@/types/schemas";
 import { transaction, query } from "@/lib/db";
 import { getFiatPerUsdc } from "@/lib/fx";
 
+// ─── Search analytics (best-effort) ────────────────────────────────────────
+
+/**
+ * Record a search term for popularity analytics.
+ *
+ * This is intentionally best-effort: a failure to record analytics must never
+ * break the user-facing search request, so errors are swallowed and logged.
+ */
+export async function recordSearchTerm(term: string): Promise<void> {
+  const normalized = term.trim().toLowerCase();
+  if (!normalized) return;
+
+  try {
+    await query(
+      `INSERT INTO circle_search_analytics (term, search_count, last_searched_at)
+       VALUES ($1, 1, NOW())
+       ON CONFLICT (term)
+       DO UPDATE SET search_count = circle_search_analytics.search_count + 1,
+                     last_searched_at = NOW()`,
+      [normalized]
+    );
+  } catch (err) {
+    logger.warn({ err, term: normalized }, "Failed to record circle search analytics");
+  }
+}
+
+/**
+ * Return the most popular search terms, ordered by search count descending.
+ */
+export async function getPopularSearchTerms(
+  limit = 10
+): Promise<Array<{ term: string; searchCount: number; lastSearchedAt: Date }>> {
+  const result = await query<{
+    term: string;
+    search_count: string;
+    last_searched_at: Date;
+  }>(
+    `SELECT term, search_count, last_searched_at
+     FROM circle_search_analytics
+     ORDER BY search_count DESC, last_searched_at DESC
+     LIMIT $1`,
+    [limit]
+  );
+
+  return result.rows.map((row) => ({
+    term: row.term,
+    searchCount: parseInt(row.search_count, 10),
+    lastSearchedAt: row.last_searched_at,
+  }));
+}
+
 // Use live FX feed for exchange rate conversions
 export const ngnToUsdc = async (ngn: number) => {
   const ngnPerUsdc = await getFiatPerUsdc("NGN");
@@ -182,10 +233,24 @@ export async function listCircles(filters: CircleFilters = {}): Promise<Circle[]
     params.push(filters.maxMembers);
   }
 
-  if (filters.search) {
-    conditions.push(`name ILIKE $${idx++}`);
-    params.push(`%${filters.search}%`);
+  const searchTerm = filters.search?.trim();
+  let searchParamIdx: number | null = null;
+
+  if (searchTerm) {
+    // Full-text search against the generated `search_vector` column (GIN
+    // indexed), with an ILIKE fallback so partial words still match.
+    searchParamIdx = idx++;
+    conditions.push(
+      `(search_vector @@ websearch_to_tsquery('english', $${searchParamIdx})
+        OR name ILIKE $${idx} OR COALESCE(description, '') ILIKE $${idx})`
+    );
+    params.push(searchTerm, `%${searchTerm}%`);
+    idx++;
   }
+
+  const orderBy = searchParamIdx
+    ? `ts_rank(search_vector, websearch_to_tsquery('english', $${searchParamIdx})) DESC, created_at DESC`
+    : `created_at DESC`;
 
   const sql = `
     SELECT id, name, creator_id, contribution_usdc, contribution_ngn,
@@ -193,7 +258,7 @@ export async function listCircles(filters: CircleFilters = {}): Promise<Circle[]
            current_cycle, next_payout_at, created_at, updated_at
     FROM circles
     WHERE ${conditions.join(" AND ")}
-    ORDER BY created_at DESC
+    ORDER BY ${orderBy}
   `;
 
   const result = await query<{
@@ -211,6 +276,11 @@ export async function listCircles(filters: CircleFilters = {}): Promise<Circle[]
     created_at: Date;
     updated_at: Date;
   }>(sql, params);
+
+  // Best-effort analytics: never block or fail the search response.
+  if (searchTerm) {
+    void recordSearchTerm(searchTerm);
+  }
 
   return result.rows.map((row) => ({
     id: row.id,

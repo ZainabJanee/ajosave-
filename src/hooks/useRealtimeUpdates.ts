@@ -14,6 +14,7 @@ interface UseRealtimeUpdatesOptions {
   onCircleCompleted?: (_data: WebSocketEvents["circle:completed"]) => void;
   onCircleStarted?: (_data: WebSocketEvents["circle:started"]) => void;
   onChatMessage?: (_data: WebSocketEvents["chat:message"]) => void;
+  onDisputeEvent?: (_data: WebSocketEvents["dispute:event"]) => void;
 }
 
 export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions) {
@@ -25,6 +26,7 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions) {
     onCircleCompleted,
     onCircleStarted,
     onChatMessage,
+    onDisputeEvent,
   } = options;
 
   const socketRef = useRef<Socket | null>(null);
@@ -90,10 +92,17 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions) {
       socket.on("chat:message", onChatMessage);
     }
 
+    if (onDisputeEvent) {
+      socket.on("dispute:event", onDisputeEvent);
+    }
+
     // Cleanup on unmount
     return () => {
       if (circleId) {
         socket.emit("unsubscribe:circle", circleId);
+      }
+      if (onDisputeEvent) {
+        socket.off("dispute:event", onDisputeEvent);
       }
       socket.disconnect();
     };
@@ -105,6 +114,7 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions) {
     onCircleCompleted,
     onCircleStarted,
     onChatMessage,
+    onDisputeEvent,
   ]);
 
   return {

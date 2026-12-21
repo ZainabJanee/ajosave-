@@ -5,6 +5,7 @@ import "@/styles/globals.css";
 import "@/styles/components.css";
 import { Navbar } from "@/components/layout/Navbar";
 import { ToastProvider } from "@/components/ui/Toast";
+import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { NONCE_HEADER } from "@/lib/csp";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -47,10 +48,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={inter.variable}>
       <body>
-        <ToastProvider nonce={nonce}>
-          <Navbar nonce={nonce} />
-          <main>{children}</main>
-        </ToastProvider>
+        <ThemeProvider nonce={nonce}>
+          <ToastProvider nonce={nonce}>
+            <Navbar nonce={nonce} />
+            <main>{children}</main>
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

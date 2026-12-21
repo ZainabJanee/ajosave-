@@ -13,7 +13,18 @@ const LazyCirclesTable = lazy(() => import("./CirclesTable").then((mod) => ({ de
 const LazyPayoutsTable = lazy(() => import("./PayoutsTable").then((mod) => ({ default: mod.PayoutsTable })));
 const LazyAnalyticsDashboard = lazy(() => import("./AnalyticsDashboard").then((mod) => ({ default: mod.AnalyticsDashboard })));
 
-type Tab = "circles" | "payouts" | "disputes" | "support" | "users" | "analytics";
+type Tab = "circles" | "payouts" | "disputes" | "support" | "users" | "templates" | "analytics";
+
+interface AdminTemplate {
+  id: string;
+  name: string;
+  description: string | null;
+  version: number;
+  status: "pending" | "approved" | "rejected" | "deprecated";
+  createdBy: string | null;
+  usageCount: number;
+  createdAt: string;
+}
 
 interface PlatformStats {
   totalCircles: number;
@@ -40,6 +51,8 @@ export function AdminDashboard() {
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [tickets, setTickets] = useState<SupportTicketSlaRow[]>([]);
+  const [templates, setTemplates] = useState<AdminTemplate[]>([]);
+  const [templateActionId, setTemplateActionId] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState("");
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,6 +102,33 @@ export function AdminDashboard() {
     if (!json.success) throw new Error(json.error);
     return json.data as AdminUser[];
   }, []);
+
+  const fetchTemplates = useCallback(async () => {
+    const res = await fetch("/api/admin/circle-templates");
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data as AdminTemplate[];
+  }, []);
+
+  const runTemplateAction = useCallback(
+    async (id: string, action: "approve" | "reject" | "deprecate") => {
+      setTemplateActionId(id);
+      setError(null);
+      try {
+        const res = await fetch(`/api/admin/circle-templates/${encodeURIComponent(id)}/${action}`, {
+          method: "POST",
+        });
+        const json = await res.json();
+        if (!json.success) throw new Error(json.error);
+        setTemplates(await fetchTemplates());
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Template action failed");
+      } finally {
+        setTemplateActionId(null);
+      }
+    },
+    [fetchTemplates]
+  );
 
   useEffect(() => {
     fetchStats();
@@ -171,6 +211,21 @@ export function AdminDashboard() {
       });
   }, [tab, userSearch, fetchUsers]);
 
+  // Load circle templates when tab switches to templates
+  useEffect(() => {
+    if (tab !== "templates") return;
+    setLoading(true);
+    fetchTemplates()
+      .then((data) => {
+        setTemplates(data);
+        setLoading(false);
+      })
+      .catch((err) => {
+        setError(err.message);
+        setLoading(false);
+      });
+  }, [tab, fetchTemplates]);
+
   const isConnected =
     tab === "circles" ? circlesConnected :
     tab === "payouts" ? payoutsConnected :
@@ -213,7 +268,7 @@ export function AdminDashboard() {
 
       <div className={styles.topBar}>
         <div className={styles.tabs} role="tablist" aria-label="Admin sections">
-          {(["circles", "payouts", "disputes", "support", "users", "analytics"] as Tab[]).map((t) => (
+          {(["circles", "payouts", "disputes", "support", "users", "templates", "analytics"] as Tab[]).map((t) => (
             <button
               key={t}
               className={styles.tab}
@@ -226,6 +281,7 @@ export function AdminDashboard() {
                t === "disputes" ? `Disputes (${disputes.length})` :
                t === "support" ? `Support (${tickets.filter((x) => x.slaStatus === "breached").length} breached)` :
                t === "users" ? "Users" :
+               t === "templates" ? `Templates (${templates.filter((x) => x.status === "pending").length} pending)` :
                "Analytics"}
             </button>
           ))}
@@ -262,6 +318,79 @@ export function AdminDashboard() {
           </Suspense>
         ) : tab === "disputes" ? (
           <DisputeList disputes={disputes} />
+        ) : tab === "templates" ? (
+          <div role="tabpanel" className={styles.tableContainer}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Version</th>
+                  <th>Status</th>
+                  <th>Created by</th>
+                  <th>Usage</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {templates.map((tpl) => (
+                  <tr key={tpl.id}>
+                    <td>
+                      <div>{tpl.name}</div>
+                      {tpl.description && (
+                        <div style={{ fontSize: "var(--text-xs)", color: "var(--color-text-secondary)" }}>
+                          {tpl.description}
+                        </div>
+                      )}
+                    </td>
+                    <td>v{tpl.version}</td>
+                    <td>{tpl.status}</td>
+                    <td>{tpl.createdBy ?? "System"}</td>
+                    <td>{tpl.usageCount}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+                        {tpl.status === "pending" && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={templateActionId === tpl.id}
+                              onClick={() => runTemplateAction(tpl.id, "approve")}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={templateActionId === tpl.id}
+                              onClick={() => runTemplateAction(tpl.id, "reject")}
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        {tpl.status === "approved" && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={templateActionId === tpl.id}
+                            onClick={() => runTemplateAction(tpl.id, "deprecate")}
+                          >
+                            Deprecate
+                          </button>
+                        )}
+                        {(tpl.status === "rejected" || tpl.status === "deprecated") && (
+                          <span style={{ color: "var(--color-text-secondary)" }}>—</span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {templates.length === 0 && (
+                  <tr><td colSpan={6} style={{ textAlign: "center", color: "var(--color-text-secondary)" }}>No templates found.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         ) : tab === "support" ? (
           <div role="tabpanel" className={styles.tableContainer}>
             <table className={styles.table}>
